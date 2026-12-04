@@ -135,7 +135,9 @@ export async function aiClient(t: AiTarget) {
   let c = clients.get(id);
   if (!c) {
     if (clients.size > 200) clients.clear();
-    c = new Anthropic({ apiKey: t.apiKey, baseURL: t.baseURL, timeout: 30_000, maxRetries: 1 });
+    // Reseller gateways can take ~60 s even for a tiny reply (measured 2026-12-04), so 30 s
+    // timed every call out. 90 s with no retry stays under the ~100 s edge proxy limit.
+    c = new Anthropic({ apiKey: t.apiKey, baseURL: t.baseURL, timeout: 90_000, maxRetries: 0 });
     clients.set(id, c);
   }
   return c;
