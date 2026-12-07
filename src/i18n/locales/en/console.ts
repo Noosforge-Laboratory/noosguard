@@ -1217,6 +1217,7 @@ export const consoleEn = {
       next: 'Next',
       pageOf: '{from}–{to} of {total}',
     },
+    tryRun: 'Quick try from Get started',
     scenarios: {
       title: 'Scenarios',
       run: 'Run',

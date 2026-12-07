@@ -39,6 +39,10 @@ import { ROUTES } from '../../../config/brand';
 import { useDocumentMeta } from '../../../hooks/useDocumentMeta';
 import { useI18n } from '../../../i18n/I18nProvider';
 
+/** Runs started from onboarding ("Try it now") use scenario 'try', which has no card in the list; unknown ids show as-is. */
+const scenarioName = (l: { tryRun: string; scenarios: { items: Record<string, { name: string } | undefined> } }, id: string) =>
+  id === 'try' ? l.tryRun : (l.scenarios.items[id]?.name ?? id);
+
 type Scenario = 'baseline' | 'card_testing' | 'skimmer' | 'cashout' | 'auto_order' | 'ato';
 type RunStatus = 'RUNNING' | 'DONE' | 'STOPPED' | 'FAILED';
 
@@ -518,7 +522,7 @@ function RunPanel({
 
   return (
     <Panel
-      title={`${r.title} ${run.id.slice(0, 6).toUpperCase()} · ${t.console.lab.scenarios.items[run.scenario].name}`}
+      title={`${r.title} ${run.id.slice(0, 6).toUpperCase()} · ${scenarioName(t.console.lab, run.scenario)}`}
       aside={
         <div className="flex items-center gap-2">
           <Pill tone={statusTone[run.status]}>{r.status[run.status]}</Pill>
@@ -721,7 +725,7 @@ export default function AdminLabPage() {
                         {fmtTime(r.started_at, locale)}
                       </button>
                     </Td>
-                    <Td className="text-[var(--ng-admin-text)]">{l.scenarios.items[r.scenario]?.name ?? r.scenario}</Td>
+                    <Td className="text-[var(--ng-admin-text)]">{scenarioName(l, r.scenario)}</Td>
                     <Td>
                       <Pill tone={statusTone[r.status]}>{l.run.status[r.status]}</Pill>
                     </Td>

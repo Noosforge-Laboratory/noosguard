@@ -1219,6 +1219,7 @@ export const consoleVi: ConsoleMessages = {
       next: 'Sau',
       pageOf: '{from}–{to} / {total}',
     },
+    tryRun: 'Thử nhanh từ trang Bắt đầu',
     scenarios: {
       title: 'Kịch bản',
       run: 'Chạy',
