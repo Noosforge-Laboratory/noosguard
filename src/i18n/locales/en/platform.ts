@@ -526,7 +526,7 @@ export const platformEn = {
       open: 'Down right now: {list}',
       noAlerts: 'No alerts yet. A public address that fails two checks in a row, and every automatic edge repair, show up here.',
       states: { down: 'Down', recovered: 'Recovered', info: 'Repaired' },
-      sources: { monitor: 'uptime monitor', watchdog: 'edge watchdog' },
+      sources: { monitor: 'uptime monitor', watchdog: 'edge watchdog', assistant: 'reported by a business (AI assistant)' },
     },
     title: 'System status',
     subtitle: 'Every public address checked from the server every 5 minutes. Uptime is computed only from these checks.',

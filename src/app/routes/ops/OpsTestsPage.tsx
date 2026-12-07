@@ -282,7 +282,7 @@ function OpsHealthPanels({ ops, locale }: { ops: OpsHealth; locale: string }) {
                   <Pill tone={a.state === 'down' ? 'bad' : a.state === 'recovered' ? 'ok' : 'info'}>{h.states[a.state]}</Pill>{' '}
                   <span className="font-semibold text-[var(--ng-admin-text)]">{a.target}</span>{' '}
                   <span className="text-[var(--ng-admin-text-secondary)]">{a.detail.text ?? a.detail.error ?? (a.detail.status ? `HTTP ${a.detail.status}` : '')}</span>
-                  <span className="ml-1 text-[var(--ng-admin-text-muted)]">· {h.sources[a.source as 'monitor' | 'watchdog'] ?? a.source}</span>
+                  <span className="ml-1 text-[var(--ng-admin-text-muted)]">· {h.sources[a.source as 'monitor' | 'watchdog' | 'assistant'] ?? a.source}</span>
                 </span>
                 <span className="font-mono-tabular text-[var(--ng-admin-text-muted)]">{fmtTime(a.created_at, locale)}{a.delivered ? ` · ${a.delivered}` : ''}</span>
               </li>

@@ -1,12 +1,13 @@
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
+import { z } from 'zod';
 import type { Db } from '../db';
 import { type ConsoleUser, tenantContext } from '../lib/access';
 import { ApiError, parse, readJson } from '../lib/http';
 import { loadAiSettings, resolveAi, safeError } from '../services/aiProvider';
 import { chat, ChatInput, chatsToday, logChat, userChatsToday } from '../services/assistant';
 import { platformSettings } from '../services/platformSettings';
-import { cancelAction, confirmAction } from '../services/assistantActions';
+import { cancelAction, confirmAction, reportFailedAction } from '../services/assistantActions';
 
 /* The dashboard assistant. Needs the business's AI turned on in Settings → AI
    (NoosGuard's Claude or its own key). Answers stream as server-sent events. */
@@ -82,6 +83,15 @@ export function assistantRoutes(db: Db) {
     const id = c.req.param('id');
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ApiError(404, 'not_found', 'Proposal not found.');
     return c.json(await confirmAction(db, t, id));
+  });
+
+  /** A proposal failed on our side: the person sends it to the NoosGuard operators. */
+  app.post('/actions/:id/report', async (c) => {
+    const t = await ctx(c);
+    const id = c.req.param('id');
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new ApiError(404, 'not_found', 'Proposal not found.');
+    const body = parse(z.object({ note: z.string().trim().max(500).optional() }), await readJson(c).catch(() => ({})));
+    return c.json(await reportFailedAction(db, t, id, body.note || null));
   });
 
   app.post('/actions/:id/cancel', async (c) => {

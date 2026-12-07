@@ -528,7 +528,7 @@ export const platformVi: PlatformMessages = {
       open: 'Đang không truy cập được: {list}',
       noAlerts: 'Chưa có cảnh báo. Địa chỉ công khai lỗi hai lần liên tiếp, và mỗi lần hệ thống tự sửa edge, sẽ hiện ở đây.',
       states: { down: 'Sập', recovered: 'Đã phục hồi', info: 'Đã tự sửa' },
-      sources: { monitor: 'theo dõi uptime', watchdog: 'watchdog edge' },
+      sources: { monitor: 'theo dõi uptime', watchdog: 'watchdog edge', assistant: 'doanh nghiệp báo lỗi (Trợ lý AI)' },
     },
     title: 'Trạng thái hệ thống',
     subtitle: 'Mọi địa chỉ công khai được kiểm tra từ máy chủ mỗi 5 phút. Uptime chỉ tính từ các lần kiểm tra này.',

@@ -2,7 +2,7 @@ import type Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import type { Db, Queryable } from '../db';
 import type { TenantContext } from '../lib/access';
-import { uuid } from '../lib/crypto';
+import { uuid, encryptSecret } from '../lib/crypto';
 import { ApiError, conflict, forbidden, notFound } from '../lib/http';
 import type { Permission } from '../lib/permissions';
 import { WEBHOOK_EVENTS } from '../api-spec';
@@ -11,6 +11,7 @@ import { addNote, assignCase, openManualCase } from './cases';
 import { getProtection, PRESETS, setProtection } from './protection';
 import { merchantDecision } from './trust';
 import { dispatchWebhooks, enqueueWebhook } from './webhooks';
+import { issueApiKey } from './tenants';
 
 /* Actions the dashboard assistant can PROPOSE. The model never performs them.
 
@@ -44,12 +45,75 @@ export const ActionInput = z.discriminatedUnion('action', [
     reason: z.string().trim().max(400),
   }),
   z.object({
+    action: z.literal('manage_list'),
+    list: z.enum(['allow', 'block']),
+    kind: z.enum(['customer', 'email_domain', 'bin', 'card_country']),
+    value: z.string().trim().min(1).max(200),
+    operation: z.enum(['add', 'remove']),
+    note: z.string().trim().max(200).optional(),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
     action: z.literal('set_protection'),
     preset: z.enum(['cautious', 'balanced', 'relaxed']).optional(),
     holdAboveCents: z.number().int().positive().max(1e12).nullable().optional(),
     reason: z.string().trim().max(400),
   }),
   z.object({ action: z.literal('send_test_webhook'), event: z.enum(WEBHOOK_EVENTS.map((e) => e.event) as [string, ...string[]]), reason: z.string().trim().max(400) }),
+  z.object({
+    action: z.literal('manage_webhook_endpoint'),
+    operation: z.enum(['add', 'update', 'remove']),
+    url: z.string().url().optional(),
+    secret: z.string().trim().min(16).max(128).optional(),
+    events: z.array(z.string()).optional(),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
+    action: z.literal('manage_notification_channel'),
+    operation: z.enum(['add', 'update', 'remove']),
+    kind: z.enum(['email', 'telegram']),
+    target: z.string().trim().min(1).max(200),
+    events: z.array(z.string()).optional(),
+    enabled: z.boolean().optional(),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
+    action: z.literal('export_data'),
+    type: z.enum(['payments', 'cases', 'customers', 'audit']),
+    days: z.number().int().min(1).max(365).default(30),
+    format: z.enum(['csv', 'json']).default('csv'),
+    to: z.string().email().optional(),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
+    action: z.literal('manage_api_key'),
+    operation: z.enum(['create', 'revoke']),
+    label: z.string().trim().min(1).max(100).optional(),
+    keyId: z.string().trim().optional(),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
+    action: z.literal('update_tenant_config'),
+    pulseConfig: z.record(z.string(), z.unknown()).optional(),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
+    action: z.literal('send_email'),
+    to: z.string().email(),
+    subject: z.string().trim().min(1).max(200),
+    body: z.string().trim().min(1).max(10000),
+    ctaLabel: z.string().trim().max(60).optional(),
+    ctaUrl: z.string().url().optional(),
+    tone: z.enum(['info', 'ok', 'warn', 'danger']).default('info'),
+    reason: z.string().trim().max(400),
+  }),
+  z.object({
+    action: z.literal('send_report'),
+    type: z.enum(['risk_summary', 'payment_health', 'fraud_analysis', 'customer_behaviour', 'model_performance']),
+    days: z.number().int().min(1).max(90).default(30),
+    to: z.string().email(),
+    reason: z.string().trim().max(400),
+  }),
 ]);
 export type ActionInput = z.infer<typeof ActionInput>;
 
@@ -59,8 +123,16 @@ const NEEDS: Record<ActionInput['action'], Permission> = {
   assign_case: 'cases.work',
   note_case: 'cases.work',
   list_from_payment: 'lists.manage',
+  manage_list: 'lists.manage',
   set_protection: 'protection.manage',
   send_test_webhook: 'webhooks.manage',
+  manage_webhook_endpoint: 'webhooks.manage',
+  manage_notification_channel: 'notifications.manage',
+  export_data: 'data.export',
+  manage_api_key: 'keys.manage',
+  update_tenant_config: 'protection.manage',
+  send_email: 'notifications.manage',
+  send_report: 'notifications.manage',
 };
 
 export const proposeTool: Anthropic.Tool = {
@@ -71,8 +143,16 @@ Actions:
 - open_case {payment, note?, assignee?: email or "me"}: open a fraud case for a payment, optionally assigned at once.
 - assign_case {case: number, assignee: email or "me" or "nobody"}; note_case {case, note}.
 - list_from_payment {payment, list: allow|block, what: customer|email_domain|bin|card_country, note?}: put that payment's customer / email domain / card BIN / card country on the allow or block list (you never see the value; the server takes it from the payment).
+- manage_list {list: allow|block, kind: customer|email_domain|bin|card_country, value, operation: add|remove, note?}: directly add or remove a value on an allow/block list.
 - set_protection {preset?: cautious|balanced|relaxed, holdAboveCents?: number|null}: change protection settings (simulate_protection first when useful).
 - send_test_webhook {event}: send a sample webhook marked test to the shop's endpoint.
+- manage_webhook_endpoint {operation: add|update|remove, url?, secret?, events?}: add/update/remove the merchant webhook endpoint.
+- manage_notification_channel {operation: add|update|remove, kind: email|telegram, target, events?, enabled?}: manage email/Telegram notification channels.
+- export_data {type: payments|cases|customers|audit, days?, format: csv|json?, to?}: export data (emailed if 'to' given, otherwise download link).
+- manage_api_key {operation: create|revoke, label?, keyId?}: create or revoke an API key.
+- update_tenant_config {pulseConfig?}: update the tenant's Pulse configuration (risk thresholds, etc.).
+- send_email {to, subject, body, ctaLabel?, ctaUrl?, tone?}: send a custom email (markdown body, optional CTA button).
+- send_report {type: risk_summary|payment_health|fraud_analysis|customer_behaviour|model_performance, days?, to}: generate a report and email it.
 Always give "reason": one sentence, in the person's language, of why.`,
   input_schema: {
     type: 'object',
@@ -85,9 +165,29 @@ Always give "reason": one sentence, in the person's language, of why.`,
       note: { type: 'string' },
       list: { type: 'string', enum: ['allow', 'block'] },
       what: { type: 'string', enum: ['customer', 'email_domain', 'bin', 'card_country'] },
+      kind: { type: 'string', enum: ['customer', 'email_domain', 'bin', 'card_country'] },
+      value: { type: 'string', description: 'Value to add/remove (customer id, email domain, BIN, or country code)' },
+      operation: { type: 'string', enum: ['add', 'remove', 'create', 'revoke', 'update'] },
       preset: { type: 'string', enum: ['cautious', 'balanced', 'relaxed'] },
       holdAboveCents: { type: ['integer', 'null'] },
       event: { type: 'string', enum: WEBHOOK_EVENTS.map((e) => e.event) },
+      url: { type: 'string', description: 'Webhook endpoint URL (https)' },
+      secret: { type: 'string', description: 'Webhook signing secret' },
+      events: { type: 'array', items: { type: 'string' }, description: 'Event types to subscribe' },
+      target: { type: 'string', description: 'Notification target (email address or Telegram chat_id)' },
+      enabled: { type: 'boolean' },
+      type: { type: 'string', enum: ['risk_summary', 'payment_health', 'fraud_analysis', 'customer_behaviour', 'model_performance', 'payments', 'cases', 'customers', 'audit'] },
+      days: { type: 'integer', description: 'Window in days (default 30)' },
+      format: { type: 'string', enum: ['csv', 'json'] },
+      to: { type: 'string', description: 'Recipient email address' },
+      subject: { type: 'string', description: 'Email subject' },
+      body: { type: 'string', description: 'Email body in markdown format' },
+      ctaLabel: { type: 'string', description: 'Optional call-to-action button label' },
+      ctaUrl: { type: 'string', description: 'Optional call-to-action button URL (must be https)' },
+      tone: { type: 'string', enum: ['info', 'ok', 'warn', 'danger'] },
+      label: { type: 'string', description: 'API key label (for create)' },
+      keyId: { type: 'string', description: 'API key ID (for revoke)' },
+      pulseConfig: { type: 'object', description: 'Pulse configuration object' },
       reason: { type: 'string' },
     },
     required: ['action', 'reason'],
@@ -214,10 +314,85 @@ export async function propose(q: Queryable, t: TenantContext, raw: unknown, loca
       details.push(`${vi ? 'Chế độ' : 'Mode'}: ${t.livemode ? 'LIVE' : 'TEST'}`);
       break;
     }
+    case 'manage_list': {
+      const [dup] = await q.query(`SELECT 1 FROM tenant_lists WHERE tenant_id=$1 AND livemode=$2 AND kind=$3 AND value=$4`, [s.id, s.livemode, a.kind, a.value]);
+      if (a.operation === 'add' && dup) throw conflict('This value is already on a list.');
+      if (a.operation === 'remove' && !dup) throw notFound('This value is not on the list.');
+      params = { list: a.list, kind: a.kind, value: a.value, operation: a.operation, note: a.note ?? `AI assistant` };
+      const whatVi = { customer: 'khách hàng', email_domain: 'tên miền email', bin: 'BIN thẻ', card_country: 'quốc gia thẻ' }[a.kind];
+      const actionVi = a.operation === 'add' ? (vi ? 'Thêm vào' : 'Add to') : (vi ? 'Xóa khỏi' : 'Remove from');
+      const listVi = a.list === 'block' ? (vi ? 'danh sách chặn' : 'block list') : (vi ? 'danh sách cho phép' : 'allow list');
+      title = vi ? `${actionVi} ${whatVi} trong ${listVi}` : `${actionVi} ${a.kind.replace('_', ' ')} in ${a.list} list`;
+      details.push(`${vi ? 'Giá trị' : 'Value'}: ${a.value}`);
+      details.push(`${vi ? 'Danh sách' : 'List'}: ${listVi}`);
+      break;
+    }
+    case 'manage_webhook_endpoint': {
+      params = { operation: a.operation, url: a.url ?? null, secret: a.secret ?? null, events: a.events ?? null };
+      const opVi = { add: vi ? 'Thêm' : 'Add', update: vi ? 'Cập nhật' : 'Update', remove: vi ? 'Xóa' : 'Remove' }[a.operation];
+      title = vi ? `${opVi} endpoint webhook` : `${opVi} webhook endpoint`;
+      if (a.url) details.push(`${vi ? 'URL' : 'URL'}: ${a.url}`);
+      if (a.events?.length) details.push(`${vi ? 'Sự kiện' : 'Events'}: ${a.events.join(', ')}`);
+      if (a.operation === 'remove') details.push(vi ? 'Webhook sẽ bị vô hiệu hóa.' : 'Webhook will be disabled.');
+      break;
+    }
+    case 'manage_notification_channel': {
+      params = { operation: a.operation, kind: a.kind, target: a.target, events: a.events ?? null, enabled: a.enabled ?? null };
+      const opVi = { add: vi ? 'Thêm' : 'Add', update: vi ? 'Cập nhật' : 'Update', remove: vi ? 'Xóa' : 'Remove' }[a.operation];
+      const kindVi = a.kind === 'email' ? (vi ? 'email' : 'email') : (vi ? 'Telegram' : 'Telegram');
+      title = vi ? `${opVi} kênh thông báo ${kindVi}` : `${opVi} ${kindVi} notification channel`;
+      details.push(`${vi ? 'Đích' : 'Target'}: ${a.target}`);
+      if (a.events?.length) details.push(`${vi ? 'Sự kiện' : 'Events'}: ${a.events.join(', ')}`);
+      if (a.enabled !== undefined) details.push(`${vi ? 'Trạng thái' : 'Status'}: ${a.enabled ? (vi ? 'Bật' : 'On') : (vi ? 'Tắt' : 'Off')}`);
+      break;
+    }
+    case 'export_data': {
+      params = { type: a.type, days: a.days, format: a.format, to: a.to ?? null };
+      const typeVi = { payments: vi ? 'Thanh toán' : 'Payments', cases: vi ? 'Hồ sơ' : 'Cases', customers: vi ? 'Khách hàng' : 'Customers', audit: vi ? 'Nhật ký' : 'Audit' }[a.type];
+      title = vi ? `Xuất ${typeVi} (${a.days} ngày, ${a.format.toUpperCase()})` : `Export ${a.type} (${a.days} days, ${a.format.toUpperCase()})`;
+      details.push(`${vi ? 'Loại' : 'Type'}: ${typeVi}`);
+      details.push(`${vi ? 'Khoảng thời gian' : 'Window'}: ${a.days} ${vi ? 'ngày' : 'days'}`);
+      details.push(`${vi ? 'Định dạng' : 'Format'}: ${a.format.toUpperCase()}`);
+      if (a.to) details.push(`${vi ? 'Gửi tới' : 'Send to'}: ${a.to}`);
+      else details.push(vi ? 'Tải về qua liên kết sau khi xong.' : 'Download link provided when ready.');
+      break;
+    }
+    case 'manage_api_key': {
+      params = { operation: a.operation, label: a.label ?? null, keyId: a.keyId ?? null };
+      const opVi = a.operation === 'create' ? (vi ? 'Tạo' : 'Create') : (vi ? 'Thu hồi' : 'Revoke');
+      title = vi ? `${opVi} khóa API` : `${opVi} API key`;
+      if (a.operation === 'create') details.push(`${vi ? 'Nhãn' : 'Label'}: ${a.label ?? (vi ? 'tự động' : 'auto')}`);
+      else details.push(`${vi ? 'Mã khóa' : 'Key ID'}: ${a.keyId}`);
+      break;
+    }
+    case 'update_tenant_config': {
+      params = { pulseConfig: a.pulseConfig ?? {} };
+      title = vi ? 'Cập nhật cấu hình Pulse' : 'Update Pulse configuration';
+      if (a.pulseConfig) details.push(`${vi ? 'Cấu hình' : 'Config'}: ${JSON.stringify(a.pulseConfig).slice(0, 200)}`);
+      break;
+    }
     case 'send_test_webhook': {
       params = { event: a.event };
       title = vi ? `Gửi webhook thử ${a.event}` : `Send a test ${a.event} webhook`;
       details.push(t.tenant.webhook_url ? `→ ${t.tenant.webhook_url}` : vi ? 'Chưa có URL webhook: sự kiện chỉ được lưu.' : 'No webhook URL yet: the event is only recorded.');
+      break;
+    }
+    case 'send_email': {
+      params = { to: a.to, subject: a.subject, body: a.body, ctaLabel: a.ctaLabel ?? null, ctaUrl: a.ctaUrl ?? null, tone: a.tone };
+      title = vi ? `Gửi email tới ${a.to}` : `Send email to ${a.to}`;
+      details.push(`${vi ? 'Chủ đề' : 'Subject'}: ${a.subject}`);
+      details.push(`${vi ? 'Người nhận' : 'To'}: ${a.to}`);
+      if (a.ctaLabel && a.ctaUrl) details.push(`${vi ? 'Nút' : 'CTA'}: ${a.ctaLabel} → ${a.ctaUrl}`);
+      details.push(`${vi ? 'Giọng' : 'Tone'}: ${a.tone}`);
+      break;
+    }
+    case 'send_report': {
+      const typeVi = { risk_summary: 'Tổng quan rủi ro', payment_health: 'Sức khỏe thanh toán', fraud_analysis: 'Phân tích gian lận', customer_behaviour: 'Hành vi khách hàng', model_performance: 'Hiệu suất mô hình' }[a.type];
+      params = { type: a.type, days: a.days, to: a.to };
+      title = vi ? `Gửi báo cáo ${typeVi} tới ${a.to}` : `Send ${a.type.replace('_', ' ')} report to ${a.to}`;
+      details.push(`${vi ? 'Loại' : 'Type'}: ${typeVi}`);
+      details.push(`${vi ? 'Khoảng thời gian' : 'Window'}: ${a.days} ${vi ? 'ngày' : 'days'}`);
+      details.push(`${vi ? 'Người nhận' : 'To'}: ${a.to}`);
       break;
     }
   }
@@ -284,11 +459,194 @@ export async function confirmAction(db: Db, t: TenantContext, id: string) {
         await audit(db, t.actor, 'settings.protection_updated', { tenantId: t.tenant.id, detail: { ...p, livemode: t.livemode, via: 'assistant' } });
         link = '/admin/settings';
         break;
+      case 'manage_list': {
+        if (p.operation === 'add') {
+          const rows = await db.query(
+            `INSERT INTO tenant_lists (id, tenant_id, livemode, list, kind, value, note, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (tenant_id, livemode, kind, value) DO NOTHING RETURNING id`,
+            [uuid(), t.tenant.id, t.livemode, p.list, p.kind, p.value, p.note, t.actor.label],
+          );
+          if (!rows.length) throw conflict('This value is already on a list.');
+        } else {
+          const rows = await db.query(
+            `DELETE FROM tenant_lists WHERE tenant_id=$1 AND livemode=$2 AND kind=$3 AND value=$4 RETURNING id`,
+            [t.tenant.id, t.livemode, p.kind, p.value],
+          );
+          if (!rows.length) throw notFound('This value is not on the list.');
+        }
+        await audit(db, t.actor, `settings.list_${p.list}_${p.operation}`, { tenantId: t.tenant.id, target: `${p.kind}:${p.value}`, detail: { livemode: t.livemode, via: 'assistant' } });
+        link = '/admin/settings';
+        break;
+      }
+      case 'manage_webhook_endpoint': {
+        if (p.operation === 'remove') {
+          await db.query(
+            `UPDATE tenants SET webhook_url=NULL, webhook_secret_enc=NULL WHERE id=$1`,
+            [t.tenant.id],
+          );
+          await audit(db, t.actor, 'settings.webhook_removed', { tenantId: t.tenant.id, detail: { livemode: t.livemode, via: 'assistant' } });
+        } else {
+          const secretStr = p.secret ? String(p.secret) : null;
+          const secretEnc = secretStr ? await encryptSecret(secretStr) : null;
+          await db.query(
+            `UPDATE tenants SET webhook_url=$1, webhook_secret_enc=$2 WHERE id=$3`,
+            [p.url ?? null, secretEnc, t.tenant.id],
+          );
+          await audit(db, t.actor, p.operation === 'add' ? 'settings.webhook_added' : 'settings.webhook_updated', { tenantId: t.tenant.id, detail: { url: p.url, events: p.events, livemode: t.livemode, via: 'assistant' } });
+        }
+        link = '/admin/developers';
+        break;
+      }
+      case 'manage_notification_channel': {
+        if (p.operation === 'remove') {
+          await db.query(
+            `DELETE FROM notification_channels WHERE tenant_id=$1 AND kind=$2 AND target=$3`,
+            [t.tenant.id, p.kind, p.target],
+          );
+          await audit(db, t.actor, 'settings.notification_removed', { tenantId: t.tenant.id, target: `${p.kind}:${p.target}`, detail: { livemode: t.livemode, via: 'assistant' } });
+        } else {
+          const events = p.events ?? ['session.held'];
+          await db.query(
+            `INSERT INTO notification_channels (id, tenant_id, kind, target, events, enabled, created_by)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (tenant_id, kind, target) DO UPDATE SET events=$5, enabled=$6`,
+            [uuid(), t.tenant.id, p.kind, p.target, events, p.enabled ?? true, t.actor.label],
+          );
+          await audit(db, t.actor, p.operation === 'add' ? 'settings.notification_added' : 'settings.notification_updated', { tenantId: t.tenant.id, target: `${p.kind}:${p.target}`, detail: { events, enabled: p.enabled ?? true, livemode: t.livemode, via: 'assistant' } });
+        }
+        link = '/admin/settings?tab=notifications';
+        break;
+      }
+      case 'export_data': {
+        const { runTool } = await import('./assistant');
+        const scope = { id: t.tenant.id, livemode: t.livemode };
+        let exportType = '';
+        const typeVal = String(p.type);
+        const daysVal = Number(p.days);
+        const formatVal = String(p.format);
+        switch (typeVal) {
+          case 'payments': exportType = 'export_payments'; break;
+          case 'cases': exportType = 'export_cases'; break;
+          case 'customers': exportType = 'export_customers'; break;
+          case 'audit': exportType = 'export_audit'; break;
+        }
+        const exportResult = await runTool(db, scope, true, exportType, { days: daysVal, format: formatVal });
+        result = { export: exportResult };
+        if (p.to) {
+          const { deliverMail } = await import('./mail');
+          const { renderCustom } = await import('./mailTemplates');
+          const { mailLinks } = await import('./mailTemplates');
+          const links = mailLinks();
+          const typeLabel = { payments: 'Payments', cases: 'Cases', customers: 'Customers', audit: 'Audit Log' }[typeVal] ?? typeVal;
+          const rendered = renderCustom({
+            locale: 'vi',
+            tone: 'info',
+            subject: `${typeLabel} Export (${daysVal} days, ${formatVal.toUpperCase()})`,
+            heading: `${typeLabel} Export`,
+            body: `Your requested ${typeLabel.toLowerCase()} export is ready. The file is attached or available at the link below.`,
+            ctaLabel: 'Download',
+            ctaUrl: (exportResult as { url?: string }).url ?? links.dash,
+          }, {
+            name: t.tenant.name,
+            email: String(p.to),
+            company: t.tenant.name,
+            sender: t.actor.label,
+          }, undefined, links);
+          const sent = await deliverMail({ to: String(p.to), subject: rendered.subject, text: rendered.text, html: rendered.html });
+          if (!sent.ok) throw new Error(`Email could not be sent (${sent.error === 'not_configured' ? 'email delivery is not set up on this server' : sent.error ?? 'delivery failed'}).`);
+          result = { ...result, emailed: true, to: p.to };
+        }
+        link = '/admin/sessions';
+        break;
+      }
+      case 'manage_api_key': {
+        if (p.operation === 'create') {
+          const key = await issueApiKey(db, t.actor, t.tenant.id, String(p.label ?? 'AI Assistant'), undefined, t.livemode);
+          result = { keyId: key.id, prefix: key.prefix, key: key.key };
+        } else {
+          const rows = await db.query(
+            `UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND tenant_id=$2 AND revoked_at IS NULL RETURNING id`,
+            [p.keyId, t.tenant.id],
+          );
+          if (!rows.length) throw notFound('API key not found or already revoked.');
+          result = { revoked: true, keyId: p.keyId };
+        }
+        await audit(db, t.actor, p.operation === 'create' ? 'settings.key_created' : 'settings.key_revoked', { tenantId: t.tenant.id, target: String(p.keyId ?? ''), detail: { label: p.label, livemode: t.livemode, via: 'assistant' } });
+        link = '/admin/developers';
+        break;
+      }
+      case 'update_tenant_config': {
+        await db.query(
+          `UPDATE tenants SET pulse_config = COALESCE(pulse_config, '{}'::jsonb) || $1 WHERE id=$2`,
+          [JSON.stringify(p.pulseConfig ?? {}), t.tenant.id],
+        );
+        await audit(db, t.actor, 'settings.pulse_config_updated', { tenantId: t.tenant.id, detail: { config: p.pulseConfig, livemode: t.livemode, via: 'assistant' } });
+        link = '/admin/settings';
+        break;
+      }
       case 'send_test_webhook': {
         const sample = WEBHOOK_EVENTS.find((e) => e.event === p.event)!;
         result = { deliveryId: await enqueueWebhook(db, t.tenant, sample.event, { ...sample.data, test: true }) };
         await dispatchWebhooks(db);
         link = '/admin/developers';
+        break;
+      }
+      case 'send_email': {
+        const { deliverMail } = await import('./mail');
+        const { renderCustom } = await import('./mailTemplates');
+        const { mailLinks } = await import('./mailTemplates');
+        const links = mailLinks();
+        const rendered = renderCustom({
+          locale: 'vi',
+          tone: p.tone as 'info' | 'ok' | 'warn' | 'danger',
+          subject: String(p.subject),
+          heading: String(p.subject),
+          body: String(p.body),
+          ctaLabel: p.ctaLabel as string | null,
+          ctaUrl: p.ctaUrl as string | null,
+        }, {
+          name: t.tenant.name,
+          email: String(p.to),
+          company: t.tenant.name,
+          sender: t.actor.label,
+        }, undefined, links);
+        const sent = await deliverMail({ to: String(p.to), subject: rendered.subject, text: rendered.text, html: rendered.html });
+        if (!sent.ok) throw new Error(`Email could not be sent (${sent.error === 'not_configured' ? 'email delivery is not set up on this server' : sent.error ?? 'delivery failed'}).`);
+        result = { sent: true, to: p.to };
+        link = '/admin/settings?tab=notifications';
+        break;
+      }
+      case 'send_report': {
+        const { runTool } = await import('./assistant');
+        const scope = { id: t.tenant.id, livemode: t.livemode };
+        const report = await runTool(db, scope, true, 'generate_report', { type: p.type, days: p.days, format: 'markdown' });
+        if (report && typeof report === 'object' && 'markdown' in report) {
+          const { deliverMail } = await import('./mail');
+          const { renderCustom } = await import('./mailTemplates');
+          const { mailLinks } = await import('./mailTemplates');
+          const links = mailLinks();
+          const typeLabel = { risk_summary: 'Risk Summary', payment_health: 'Payment Health', fraud_analysis: 'Fraud Analysis', customer_behaviour: 'Customer Behaviour', model_performance: 'Model Performance' }[p.type as string] ?? p.type;
+          const rendered = renderCustom({
+            locale: 'vi',
+            tone: 'info',
+            subject: p.subject ? String(p.subject) : `${typeLabel} Report`,
+            heading: `${typeLabel} Report`,
+            body: (report as { markdown: string }).markdown,
+            ctaLabel: 'Open dashboard',
+            ctaUrl: links.dash,
+          }, {
+            name: t.tenant.name,
+            email: String(p.to),
+            company: t.tenant.name,
+            sender: t.actor.label,
+          }, undefined, links);
+          const sent = await deliverMail({ to: String(p.to), subject: rendered.subject, text: rendered.text, html: rendered.html });
+          if (!sent.ok) throw new Error(`Email could not be sent (${sent.error === 'not_configured' ? 'email delivery is not set up on this server' : sent.error ?? 'delivery failed'}).`);
+          result = { sent: true, to: p.to, type: p.type };
+          link = '/admin/settings?tab=notifications';
+        } else {
+          throw new Error('Failed to generate report');
+        }
         break;
       }
     }
@@ -298,8 +656,32 @@ export async function confirmAction(db: Db, t: TenantContext, id: string) {
   } catch (err) {
     const message = err instanceof Error ? err.message.slice(0, 300) : 'Failed';
     await db.query(`UPDATE ai_actions SET status='FAILED', result=$2 WHERE id=$1`, [id, JSON.stringify({ error: message })]);
-    throw err;
+    if (err instanceof ApiError) throw err;
+    console.error('[noosguard] assistant action failed', id, err);
+    throw new ApiError(500, 'action_failed', message, { ref: id.slice(0, 8), reportable: true });
   }
+}
+
+/** The person sends a failed proposal to the NoosGuard operators (ops alert: /ops, plus Telegram/email when set up). Once per proposal. */
+export async function reportFailedAction(db: Db, t: TenantContext, id: string, note: string | null) {
+  const [row] = await db.query<{ kind: string; summary: string; result: { error?: string } | null; decided_at: string | null }>(
+    `SELECT kind, summary, result, decided_at FROM ai_actions WHERE id=$1 AND user_id=$2 AND tenant_id=$3 AND area='dash' AND status='FAILED'`,
+    [id, t.user.id, t.tenant.id],
+  );
+  if (!row) throw notFound('No failed proposal with this id.');
+  const [already] = await db.query(`SELECT 1 FROM ops_alerts WHERE source='assistant' AND target=$1 LIMIT 1`, [id]);
+  if (already) return { ok: true, ref: id.slice(0, 8), already: true };
+  const { raiseOpsAlert } = await import('./opsAlerts');
+  const error = row.result?.error ?? 'unknown';
+  await raiseOpsAlert(db, {
+    source: 'assistant',
+    target: id,
+    state: 'info',
+    detail: { text: `AI action failed · ${t.tenant.name} (${t.livemode ? 'live' : 'test'}) · ${row.kind} · ${error} · reported by ${t.actor.label}${note ? ` · “${note}”` : ''}`, tenantId: t.tenant.id, tenant: t.tenant.name, livemode: t.livemode, kind: row.kind, summary: row.summary, error, reporter: t.actor.label, note, failedAt: row.decided_at },
+    text: `NoosGuard ops: AI assistant action failed (ref ${id.slice(0, 8)})\nBusiness: ${t.tenant.name} (${t.livemode ? 'live' : 'test'})\nAction: ${row.kind}: ${row.summary}\nError: ${error}\nReported by: ${t.actor.label}${note ? `\nNote: ${note}` : ''}`,
+  });
+  await audit(db, t.actor, 'assistant.action_reported', { tenantId: t.tenant.id, target: id, detail: { kind: row.kind } });
+  return { ok: true, ref: id.slice(0, 8), already: false };
 }
 
 export async function cancelAction(db: Db, t: TenantContext, id: string) {

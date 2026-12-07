@@ -1,6 +1,7 @@
 import { ArrowUp, ChatCircleDots, CheckCircle, Lightning, Stop, Trash, X, XCircle } from '@phosphor-icons/react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { BRAND } from '../config/brand';
 import { useI18n } from '../i18n/I18nProvider';
 import { api, ConsoleApiError } from './api';
 import { useConsole, useTenantPath } from './ConsoleAuth';
@@ -22,6 +23,9 @@ interface Proposal {
   state?: 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
   message?: string;
   link?: string | null;
+  /** Failed on NoosGuard's side (not the person's input): they can send it to the operators. */
+  reportable?: boolean;
+  report?: 'sending' | 'sent' | 'error';
 }
 interface Msg {
   role: 'user' | 'assistant';
@@ -37,7 +41,7 @@ const withOutcomes = (m: Msg) =>
     ? `${m.content}\n\n${m.actions.map((p) => `[Proposal "${p.title}": ${p.state === 'done' ? 'the person agreed and it was done' : p.state === 'cancelled' ? 'the person cancelled it' : p.state === 'failed' ? `failed: ${p.message ?? ''}` : 'not answered yet'}]`).join('\n')}`
     : m.content;
 
-function ActionCard({ p, onAgree, onCancel, close }: { p: Proposal; onAgree: () => void; onCancel: () => void; close: () => void }) {
+function ActionCard({ p, onAgree, onCancel, onReport, close }: { p: Proposal; onAgree: () => void; onCancel: () => void; onReport: () => void; close: () => void }) {
   const { t } = useI18n();
   const x = t.console.assistant.act;
   const state = p.state ?? 'pending';
@@ -90,6 +94,39 @@ function ActionCard({ p, onAgree, onCancel, close }: { p: Proposal; onAgree: () 
           <XCircle size={14} weight="fill" className="mt-0.5 shrink-0" aria-hidden /> {x.failed}
           {p.message ? `: ${p.message}` : ''}
         </p>
+      )}
+      {state === 'failed' && p.reportable && (
+        <div className="mt-2 border-t border-[var(--ng-admin-border)] pt-2 text-[var(--ng-admin-text-secondary)]">
+          <p>
+            {x.systemError} {x.ref}: <span className="font-mono">{p.id.slice(0, 8)}</span>
+          </p>
+          {p.report === 'sent' ? (
+            <p className="mt-1.5 flex items-start gap-1.5 font-semibold text-[var(--ng-allow)]">
+              <CheckCircle size={14} weight="fill" className="mt-0.5 shrink-0" aria-hidden /> {x.reported}
+            </p>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onReport}
+                disabled={p.report === 'sending'}
+                className="mt-1.5 border border-[var(--ng-admin-border)] bg-[var(--ng-admin-card)] px-3 py-1.5 text-[12.5px] font-semibold hover:bg-[var(--ng-admin-hover)] disabled:opacity-60"
+              >
+                {p.report === 'sending' ? x.reporting : x.report}
+              </button>
+              {p.report === 'error' && <p className="mt-1.5 text-[var(--ng-deny)]">{x.reportFailed}</p>}
+            </>
+          )}
+          <p className="mt-1.5 text-[10.5px] text-[var(--ng-admin-text-muted)]">
+            {x.contact}{' '}
+            <a
+              href={`mailto:${BRAND.contactEmail}?subject=${encodeURIComponent(`NoosGuard AI ${p.id.slice(0, 8)}`)}&body=${encodeURIComponent(`${p.title}\n${p.message ?? ''}\nRef: ${p.id}`)}`}
+              className="font-semibold underline underline-offset-2"
+            >
+              {BRAND.contactEmail}
+            </a>
+          </p>
+        </div>
       )}
     </div>
   );
@@ -338,7 +375,16 @@ export function AssistantLauncher({ area = 'dash' }: { area?: 'dash' | 'ops' }) 
       const r = await api.post<{ link?: string | null }>(tp(`/assistant/actions/${id}/${agree ? 'confirm' : 'cancel'}`));
       if (agree) setCard(id, (p) => ({ ...p, state: 'done', link: r.link ?? null }));
     } catch (err) {
-      setCard(id, (p) => ({ ...p, state: 'failed', message: err instanceof ConsoleApiError ? err.message : undefined }));
+      setCard(id, (p) => ({ ...p, state: 'failed', message: err instanceof ConsoleApiError ? err.message : undefined, reportable: !(err instanceof ConsoleApiError) || err.code === 'action_failed' || err.status >= 500 }));
+    }
+  }
+  async function report(id: string) {
+    setCard(id, (p) => ({ ...p, report: 'sending' }));
+    try {
+      await api.post(tp(`/assistant/actions/${id}/report`));
+      setCard(id, (p) => ({ ...p, report: 'sent' }));
+    } catch {
+      setCard(id, (p) => ({ ...p, report: 'error' }));
     }
   }
 
@@ -441,7 +487,7 @@ export function AssistantLauncher({ area = 'dash' }: { area?: 'dash' | 'ops' }) 
                       )}
                       {m.content ? <Markdown text={m.content} close={close} /> : busy && i === msgs.length - 1 && !m.actions?.length ? <p className="text-[var(--ng-admin-text-muted)]">{tool ?? a.thinking}…</p> : null}
                       {m.actions?.map((p) => (
-                        <ActionCard key={p.id} p={p} close={close} onAgree={() => void decide(p.id, true)} onCancel={() => void decide(p.id, false)} />
+                        <ActionCard key={p.id} p={p} close={close} onAgree={() => void decide(p.id, true)} onCancel={() => void decide(p.id, false)} onReport={() => void report(p.id)} />
                       ))}
                       {m.error && m.content === a.off && status?.canConfigure && (
                         <Link to={settingsLink} onClick={close} className="font-semibold underline">

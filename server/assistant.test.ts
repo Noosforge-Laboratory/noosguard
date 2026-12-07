@@ -283,4 +283,33 @@ describe('proposed actions (agree before anything runs)', () => {
     const [me] = await db.query<{ id: string }>(`SELECT id FROM users WHERE email='owner@amazoo.local'`);
     expect(cs.assignee_id).toBe(me.id);
   });
+
+  it('every report type runs on the real schema; a failure on our side shows its reason and can be reported to ops once', async () => {
+    const { runTool } = await import('./services/assistant');
+    const { propose } = await import('./services/assistantActions');
+    for (const type of ['risk_summary', 'payment_health', 'fraud_analysis', 'customer_behaviour', 'model_performance']) {
+      const r = (await runTool(db, { id: tenantId, livemode: false }, true, 'generate_report', { type, days: 30 })) as { markdown?: string };
+      expect(r.markdown, type).toMatch(/^# /);
+      expect(r.markdown, type).not.toMatch(/NaN|undefined/);
+    }
+    // Tests run without SMTP, so emailing the report fails on NoosGuard's side.
+    const owner = await ctxFor('owner@amazoo.local', ['sessions.read', 'notifications.manage']);
+    const card = await propose(db, owner, { action: 'send_report', type: 'fraud_analysis', days: 7, to: 'cfo@example.com', reason: 'test' }, 'en');
+    const failed = await call('POST', `/assistant/actions/${card.id}/confirm`);
+    expect(failed.status).toBe(500);
+    const body = (await failed.json()) as { error: { code: string; message: string; details: { ref: string } } };
+    expect(body.error.code).toBe('action_failed');
+    expect(body.error.message).toMatch(/Email could not be sent/);
+    expect(body.error.details.ref).toBe(card.id.slice(0, 8));
+
+    const rep = await call('POST', `/assistant/actions/${card.id}/report`);
+    expect(rep.status).toBe(200);
+    expect(((await rep.json()) as { already: boolean }).already).toBe(false);
+    const alerts = await db.query<{ detail: { error: string; kind: string } }>(`SELECT detail FROM ops_alerts WHERE source='assistant' AND target=$1`, [card.id]);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].detail.kind).toBe('send_report');
+    expect(alerts[0].detail.error).toMatch(/Email could not be sent/);
+    expect(((await (await call('POST', `/assistant/actions/${card.id}/report`)).json()) as { already: boolean }).already).toBe(true);
+    expect(await db.query(`SELECT 1 FROM ops_alerts WHERE source='assistant' AND target=$1`, [card.id])).toHaveLength(1);
+  });
 });
