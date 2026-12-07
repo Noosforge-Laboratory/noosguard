@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { WarningOctagon } from '@phosphor-icons/react';
+import { isChunkLoadError, reloadForNewBuild } from '../../lib/staleBuild';
 
 interface Props {
   children: ReactNode;
@@ -20,6 +21,8 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo) {
+    // A chunk from the previous build is gone after a deploy: load the new build instead of showing the error.
+    if (isChunkLoadError(error) && reloadForNewBuild()) return;
     console.error('NoosGuard UI Boundary caught error:', error, info.componentStack);
   }
 
