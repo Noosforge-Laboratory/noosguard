@@ -774,3 +774,7 @@ admin site.
 ---
 
 <p align="center"><sub>Built by <b>Noosforge</b> for <i>Imagine the Future Workspace</i> · <a href="#top">Back to top ↑</a></sub></p>
+
+## License
+
+[Apache-2.0](LICENSE). The Node.js SDK in `sdk/node` is MIT.

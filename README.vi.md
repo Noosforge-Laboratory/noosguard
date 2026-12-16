@@ -759,3 +759,7 @@ Mọi thay đổi do nhóm xem xét, chạy kiểm thử (unit + E2E trên đị
 ---
 
 <p align="center"><sub>Xây dựng bởi <b>Noosforge</b> cho cuộc thi <i>Imagine the Future Workspace</i> · <a href="#top">Lên đầu trang ↑</a></sub></p>
+
+## Giấy phép
+
+[Apache-2.0](LICENSE). SDK Node.js trong `sdk/node` theo giấy phép MIT.
