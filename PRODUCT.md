@@ -31,7 +31,7 @@ The product states its implementation status openly and makes a point of it.
 - Hierarchy: **Noosforge** (organization) → **NoosGuard** (platform) → **NoosID · NoosAI · NoosGuard API · NoosShield · NoosPulse** (modules).
 - Public routes: `/`, `/platform`, `/solutions`, `/ecosystem`, `/about`, `/contact`, `/architecture`, `/security`, `/enterprise`, `/products`, `/products/:slug`, `/privacy`, `/terms`.
 - Admin routes: `/admin` (+ `/login`), `/organizations`, `/products`, `/integrations`, `/security`, `/ai`, `/access`, `/settings`. The admin is a real console on the NoosGuard service (`server/`): password sign-in, four roles, live sandbox data.
-- Amazoo (https://github.com/nhdnhut/amazoo) is the live sandbox merchant: its card checkout calls NoosGuard (NoosID signing, NoosPulse, NoosShield telemetry, verdicts, held-order webhooks). The hackathon demo runs both locally (`npm run demo` or `docker compose up`).
+- Amazoo (https://github.com/Noosforge-Laboratory/amazoo) is the live sandbox merchant: its card checkout calls NoosGuard (NoosID signing, NoosPulse, NoosShield telemetry, verdicts, held-order webhooks). The hackathon demo runs both locally (`npm run demo` or `docker compose up`).
 - `/enterprise` contains the 5-layer C4 target architecture, the deployment models, a 5-stage onboarding stepper, and a Zod-validated consultation form that returns a client-only demonstration receipt.
 - Amazoo appears only as an ecosystem reference merchant in sandbox docs and admin listings. Its storefront, checkout and live payments are out of scope.
 - Regulatory frame: Vietnamese banking circulars above, plus PCI DSS v4.0.1 Req. 6.4.3 / 11.6.1 for NoosShield. These are always worded as "designed with consideration for" and never as compliance or certification.

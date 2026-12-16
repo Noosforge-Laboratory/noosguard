@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 AMAZOO_DIR="${AMAZOO_DIR:-../amazoo}"
 
 if [ ! -d "$AMAZOO_DIR" ]; then
-  echo "Amazoo not found at $AMAZOO_DIR — git clone https://github.com/nhdnhut/amazoo.git $AMAZOO_DIR" >&2
+  echo "Amazoo not found at $AMAZOO_DIR — git clone https://github.com/Noosforge-Laboratory/amazoo.git $AMAZOO_DIR" >&2
   exit 1
 fi
 
