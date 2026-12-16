@@ -1,5 +1,5 @@
 # One-command local demo: NoosGuard + Amazoo (reference merchant) + PostgreSQL.
-#   git clone https://github.com/nhdnhut/amazoo.git ../amazoo   (or set AMAZOO_DIR)
+#   git clone https://github.com/Noosforge-Laboratory/amazoo.git ../amazoo   (or set AMAZOO_DIR)
 #   docker compose up --build
 # Console:  http://localhost:8787/admin   (dev accounts in README)
 # Store:    http://localhost:3000

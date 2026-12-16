@@ -2,7 +2,7 @@
 
 # NoosGuard: Tài liệu kỹ thuật
 
-**Tiếng Việt** · [English (HANDOFF.md)](HANDOFF.md) · [README](../README.md)
+**Tiếng Việt** · [English (HANDOFF.md)](HANDOFF.md) · [README](../README.vi.md)
 
 > Tài liệu này mô tả NoosGuard ở mức kỹ thuật: sản phẩm gồm những mô-đun nào, đang chạy ở đâu,
 > cấu hình ra sao, mã nằm ở đâu, tính năng nào đã kiểm chứng, cách kiểm thử và dựng lại từng
@@ -124,7 +124,7 @@ Người dùng → Cloudflare Worker (*.workers.dev, deploy/edge/worker.js; thê
 ```
 
 Sơ đồ chi tiết (các site, nhóm API, luồng thanh toán, cấu trúc mã): xem mục
-[Sơ đồ logic trong README](../README.md#sơ-đồ-logic).
+[Sơ đồ logic trong README](../README.vi.md#sơ-đồ-logic).
 
 - **Container:** `noosguard`, `amazoo`, `merch`, `postgres`, `caddy`, `tunnel-*`, `e2e-runner`.
   Tên dự án compose: `noosguard`.
@@ -178,8 +178,8 @@ $C build noosguard && $C up -d noosguard      # tương tự: amazoo, merch, e2e
 
 | Repo | Thư mục | Nhánh | Remote |
 |---|---|---|---|
-| NoosGuard | `noosguard/` | `platform-v2` | github.com/nhdnhut/noosguard (`main` là nhánh gốc của PR, chưa gộp) |
-| Amazoo | `amazoo/` | `noosguard-integration` | github.com/nhdnhut/amazoo |
+| NoosGuard | `noosguard/` | `platform-v2` | github.com/Noosforge-Laboratory/noosguard (`main` là nhánh gốc của PR, chưa gộp) |
+| Amazoo | `amazoo/` | `noosguard-integration` | github.com/Noosforge-Laboratory/amazoo |
 | NoosForge Merch | `noosforge-store/` | nhánh cục bộ | chưa có remote; có trong file zip nộp bài |
 
 ---

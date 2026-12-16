@@ -6,7 +6,7 @@ How any agent (or person) resumes this work safely.
 | Repo | Path | Branch | Remote |
 |---|---|---|---|
 | NoosGuard (service + console + NoosID app) | `/home/nhut-nguyen/noosguard` | `platform-v2` | GitHub (pushed after every phase) |
-| Amazoo (reference merchant) | `/home/nhut-nguyen/amazoo` | `noosguard-integration` | `github.com/nhdnhut/amazoo` |
+| Amazoo (reference merchant) | `/home/nhut-nguyen/amazoo` | `noosguard-integration` | `github.com/Noosforge-Laboratory/amazoo` |
 
 ## Resume procedure
 1. Read `AGENT_PROGRESS.md` (current phase, last checkpoint) and `AGENT_TASKS.md` (statuses).

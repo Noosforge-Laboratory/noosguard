@@ -144,8 +144,8 @@ $C build noosguard && $C up -d noosguard      # likewise: amazoo, merch, e2e-run
 ### Repositories
 | Repo | Path | Branch | Remote | State |
 |---|---|---|---|---|
-| NoosGuard | `~/noosguard` | `platform-v2` | github.com/nhdnhut/noosguard | pushed (`main` is the PR base, not merged) |
-| Amazoo | `~/amazoo` | `noosguard-integration` | github.com/nhdnhut/amazoo | pushed |
+| NoosGuard | `~/noosguard` | `platform-v2` | github.com/Noosforge-Laboratory/noosguard | pushed (`main` is the PR base, not merged) |
+| Amazoo | `~/amazoo` | `noosguard-integration` | github.com/Noosforge-Laboratory/amazoo | pushed |
 | Merch | `~/noosforge-store` | (local) | **none** | committed locally only; one untracked image `s-l1200.jpg` that is not ours |
 
 ---
