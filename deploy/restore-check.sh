@@ -7,6 +7,8 @@
 #   crontab: 45 3 * * * cd <repo>/deploy && ./restore-check.sh >> backup.log 2>&1
 set -euo pipefail
 cd "$(dirname "$0")"
+# This machine also has Docker Desktop, whose context can be the current one. The stack runs on the system engine.
+export DOCKER_CONTEXT=${DOCKER_CONTEXT:-default}
 DC=(docker compose -f docker-compose.prod.yml --env-file .env)
 psqlc() { "${DC[@]}" exec -T postgres psql -U noosguard -v ON_ERROR_STOP=1 -tA "$@"; }
 record() { psqlc -d noosguard -q -c "INSERT INTO ops_backups (kind, ok, detail) VALUES ('restore_check', $1, '$2'::jsonb)" >/dev/null || true; }

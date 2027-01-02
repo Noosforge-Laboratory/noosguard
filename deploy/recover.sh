@@ -6,8 +6,11 @@
 # they answer with a tunnel error. Prints no secret.
 #   cd ~/noosguard/deploy && ./recover.sh          # start what is down
 #   ./recover.sh --restart                         # restart the apps even if they run
+#   ./recover.sh --light                           # without the E2E runner and the WordPress test shop
 set -uo pipefail
 cd "$(dirname "$0")"
+# This machine also has Docker Desktop, whose context can be the current one. The stack runs on the system engine.
+export DOCKER_CONTEXT=${DOCKER_CONTEXT:-default}
 # The same files the running edge was started with. Never add docker-compose.local.yml
 # here: it swaps Caddy to Caddyfile.local (an https redirect) and every public
 # address then answers 308 to itself.
@@ -45,9 +48,11 @@ for s in noosguard amazoo merch; do
 done
 
 echo "4/5 Caddy, tunnel, E2E runner, shop WordPress"
-"${C[@]}" up -d caddy tunnel-guard tunnel-shop tunnel-merch e2e-runner >/dev/null 2>&1
-for s in caddy tunnel-guard tunnel-shop tunnel-merch e2e-runner; do wait_healthy "noosguard-$s-1" 60; done
+EXTRA=(e2e-runner); [ "$RESTART" = --light ] && EXTRA=()
+"${C[@]}" up -d caddy tunnel-guard tunnel-shop tunnel-merch "${EXTRA[@]}" >/dev/null 2>&1
+for s in caddy tunnel-guard tunnel-shop tunnel-merch "${EXTRA[@]}"; do wait_healthy "noosguard-$s-1" 60; done
 for s in noosguard-wptest-wp-db-1 noosguard-wptest-wp-test-1; do
+  [ "$RESTART" = --light ] && continue
   docker inspect "$s" >/dev/null 2>&1 && { docker start "$s" >/dev/null && ok "$s"; }
 done
 

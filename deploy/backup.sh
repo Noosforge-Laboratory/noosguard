@@ -10,6 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
+# This machine also has Docker Desktop, whose context can be the current one. The stack runs on the system engine.
+export DOCKER_CONTEXT=${DOCKER_CONTEXT:-default}
 DC=(docker compose -f docker-compose.prod.yml --env-file .env)
 BACKUP_REMOTE=$(grep -E '^BACKUP_REMOTE=' .env 2>/dev/null | cut -d= -f2- || true)
 mkdir -p backups

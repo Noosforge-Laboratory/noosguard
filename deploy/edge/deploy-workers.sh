@@ -2,12 +2,32 @@
 # Points the two public Workers (noosguard / amazoo on <account>.workers.dev) at
 # the current Quick Tunnel URLs. Run after the stack starts, and again whenever
 # the tunnel containers restart (their trycloudflare.com URLs change).
-# Needs: `npx wrangler login` done once on this machine; deploy/.env with NG_EDGE_SECRET.
+# Needs in deploy/.env: NG_EDGE_SECRET, CLOUDFLARE_ACCOUNT_ID, and a token that may edit Workers: either
+# CLOUDFLARE_API_TOKEN, or NG_CF_TOKEN_FILE (a JSON file) with NG_CF_TOKEN_KEY (the key in it).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# This machine also has Docker Desktop, whose context can be the current one. The stack runs on the system engine.
+export DOCKER_CONTEXT=${DOCKER_CONTEXT:-default}
+exec 9<edge/worker.js; flock 9          # the watchdog may start this at the same moment
 WRANGLER=(npx -y wrangler@4.20.0)
 DC=(docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file .env)
 set -a; . ./.env; set +a
+
+# The Worker names (admin, dash, site…) also exist in other accounts. A wrangler login that points
+# elsewhere would overwrite those, so go on only when the account owns these addresses.
+: "${CLOUDFLARE_ACCOUNT_ID:?set CLOUDFLARE_ACCOUNT_ID in deploy/.env}"
+if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] && [ -n "${NG_CF_TOKEN_FILE:-}" ]; then
+  CLOUDFLARE_API_TOKEN=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$NG_CF_TOKEN_FILE" "$NG_CF_TOKEN_KEY")
+fi
+: "${CLOUDFLARE_API_TOKEN:?no Cloudflare token, see the top of this file}"
+export CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
+owner=$(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" | curl -s --max-time 20 --config - \
+  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+  | python3 -c 'import json,sys; print((json.load(sys.stdin).get("result") or {}).get("subdomain", ""))' || true)
+for h in "${NG_HOST_SITE:-$NG_DOMAIN}" "${NG_HOST_DASH:-}" "${NG_HOST_ID:-}" "${NG_HOST_ADMIN:-}" "${NG_HOST_LEGACY:-}" "$SHOP_DOMAIN" "${MERCH_DOMAIN:-}"; do
+  [ -z "$h" ] || [ "${h#*.}" = "$owner.workers.dev" ] || { echo "stopped: $h is not in this Cloudflare account (${owner:-unknown}); nothing was deployed" >&2; exit 1; }
+done
+[ "${1:-}" != --check ] || { echo "[edge] account ok: $owner"; exit 0; }
 
 tunnel_url() {
   local url=""

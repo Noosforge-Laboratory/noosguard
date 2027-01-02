@@ -9,6 +9,8 @@
 #   crontab: */3 * * * * cd <repo>/deploy && ./edge/watchdog.sh >> edge/watchdog.log 2>&1
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# This machine also has Docker Desktop, whose context can be the current one. The stack runs on the system engine.
+export DOCKER_CONTEXT=${DOCKER_CONTEXT:-default}
 DC=(docker compose -f docker-compose.prod.yml -f docker-compose.edge.yml --env-file .env)
 set -a; . ./.env; set +a
 STATE=edge/.tunnels
